@@ -9,7 +9,7 @@
 // drops every capability once the socket is open. It never creates a unix
 // socket.
 //
-//   matrix-display-sink --interface=eth0 [--panel-width=64] [--panel-height=64]
+//   matrix-display-sink --interface=end0 [--panel-width=64] [--panel-height=64]
 //                       [--panels=4] [--first-panel=left|right]
 //                       [--refresh-hz=100]
 

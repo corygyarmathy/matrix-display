@@ -79,7 +79,7 @@ runs as an unprivileged user with `AmbientCapabilities=CAP_NET_RAW`, which it
 drops once its socket is open:
 
 ```sh
-matrix-display-sink --interface=eth0 --panel-width=64 --panel-height=64 --panels=4
+matrix-display-sink --interface=end0 --panel-width=64 --panel-height=64 --panels=4
 ```
 
 It sends 100 frames a second by default (`--refresh-hz`), each dithered
