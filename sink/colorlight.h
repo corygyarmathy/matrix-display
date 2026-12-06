@@ -15,7 +15,7 @@
 // The card's own coordinates are the cabinet LEDVision configures. With one
 // panel on each HUB75 port, J1 drives the top rows, J2 the next, and so on, so
 // four 64 × 64 panels are a cabinet 64 wide and 256 tall. Layout maps the
-// panels' strip onto that.
+// panels' strip onto that, in whatever order the panels hang.
 
 #ifndef MATRIX_DISPLAY_SINK_COLORLIGHT_H
 #define MATRIX_DISPLAY_SINK_COLORLIGHT_H
@@ -37,8 +37,9 @@ struct Layout {
   int panel_width = 64;
   int panel_height = 64;
   int panels = 4;
-  // The panel on J1 is the strip's rightmost rather than its leftmost.
-  bool first_panel_right = false;
+  // The card's panel at each position, left to right, where 0 is J1's: what
+  // the panels show, left to right, with no order given. Empty is J1, J2, …
+  std::vector<int> order;
 
   // The strip, as the renderer sees it.
   int width() const { return panel_width * panels; }
@@ -49,6 +50,9 @@ struct Layout {
 
   // Whether the card can address it, or else why not.
   const char *Check() const;
+
+  // The strip's panel that the card's panel `slot` shows (both from 0).
+  int PanelOnSlot(int slot) const;
 };
 
 void EncodeBrightness(uint8_t brightness, uint8_t out[kBrightnessSize]);

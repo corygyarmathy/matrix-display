@@ -21,11 +21,33 @@ const char *Layout::Check() const {
   if (panel_width <= 0 || panel_height <= 0 || panels <= 0) {
     return "the panels' size and count must be positive";
   }
+  if (!order.empty()) {
+    const char *const not_permutation =
+        "the panel order must name every panel once";
+    if (order.size() != static_cast<size_t>(panels)) {
+      return not_permutation;
+    }
+    std::vector<bool> seen(order.size());
+    for (const int slot : order) {
+      if (slot < 0 || slot >= panels || seen[static_cast<size_t>(slot)]) {
+        return not_permutation;
+      }
+      seen[static_cast<size_t>(slot)] = true;
+    }
+  }
   // Rows and columns are 16 bits on the wire.
   if (card_rows() > 0xffff || card_columns() > 0xffff) {
     return "the cabinet is too big for the protocol";
   }
   return nullptr;
+}
+
+int Layout::PanelOnSlot(int slot) const {
+  if (order.empty()) {
+    return slot;
+  }
+  return static_cast<int>(std::find(order.begin(), order.end(), slot) -
+                          order.begin());
 }
 
 void EncodeBrightness(uint8_t brightness, uint8_t out[kBrightnessSize]) {
@@ -90,8 +112,7 @@ void FrameEncoder::Encode(const uint8_t *rgb) {
     const int row = rows_[i];
     const int slot = row / layout_.panel_height; // J1 is 0.
     const int y = row % layout_.panel_height;
-    const int panel =
-        layout_.first_panel_right ? layout_.panels - 1 - slot : slot;
+    const int panel = layout_.PanelOnSlot(slot);
     const size_t x = static_cast<size_t>(panel) * layout_.panel_width +
                      static_cast<size_t>(firsts_[i]);
     const uint8_t *from = rgb + 3 * (static_cast<size_t>(y) * width + x);

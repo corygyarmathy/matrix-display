@@ -69,8 +69,10 @@ go test ./internal/render -run Golden -update
 The card is set up once, from LEDVision on a PC, and keeps its settings once
 they are saved to it ("Save to Receivers"). With one panel on each of J1–J4,
 its cabinet is 64 wide and 256 tall: J1 drives the top 64 rows, J2 the next,
-and so on. The sink lays the strip out onto that; `--first-panel right` says
-J1's panel is the strip's rightmost. Set "No Signal Action" to a black screen,
+and so on. The sink lays the strip out onto that, in the order the panels
+hang: `--panel-order` lists the port of each panel, left to right, so
+`--panel-order=3,1,4,2` is J3's panel leftmost. Without it, `test-pattern`'s
+bar crosses the panels in port order, which shows the order to give. Set "No Signal Action" to a black screen,
 so a crashed Pi doesn't leave a frame up.
 
 The card plugs straight into the Pi's Ethernet port, at gigabit, and that

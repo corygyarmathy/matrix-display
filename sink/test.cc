@@ -263,6 +263,17 @@ void TestColorLightLayoutCheck() {
   CHECK(layout.card_columns() == 64 && layout.card_rows() == 256);
   layout.panels = 0;
   CHECK(layout.Check() != nullptr);
+
+  // The order is a permutation of the card's panels, one per position.
+  colorlight::Layout ordered;
+  ordered.order = {2, 0, 3, 1};
+  CHECK(ordered.Check() == nullptr);
+  ordered.order = {2, 0, 3};
+  CHECK(ordered.Check() != nullptr);
+  ordered.order = {2, 0, 3, 3};
+  CHECK(ordered.Check() != nullptr);
+  ordered.order = {2, 0, 3, 4};
+  CHECK(ordered.Check() != nullptr);
 }
 
 // A strip of panels whose pixels each hold their own strip coordinates.
@@ -280,8 +291,10 @@ std::vector<uint8_t> CoordinateFrame(const colorlight::Layout &layout) {
 
 int Big16(const uint8_t *p) { return p[0] << 8 | p[1]; }
 
-// Each card row's pixels come from the panel on that row's port.
-void CheckLayout(const colorlight::Layout &layout) {
+// Each card row's pixels come from the strip's panel that `panel_of_slot`
+// names for that row's port (J1 is slot 0).
+void CheckLayout(const colorlight::Layout &layout,
+                 const std::vector<int> &panel_of_slot) {
   colorlight::FrameEncoder encoder(layout);
   encoder.Encode(CoordinateFrame(layout).data());
   size_t pixels = 0;
@@ -296,8 +309,7 @@ void CheckLayout(const colorlight::Layout &layout) {
     bad += encoder.packet_size(i) !=
            colorlight::kRowHeaderSize + 3 * static_cast<size_t>(count);
     const int slot = row / layout.panel_height;
-    const int panel =
-        layout.first_panel_right ? layout.panels - 1 - slot : slot;
+    const int panel = panel_of_slot[static_cast<size_t>(slot)];
     for (int c = 0; c < count; ++c) {
       const uint8_t *p = packet + colorlight::kRowHeaderSize + 3 * c;
       const int x = panel * layout.panel_width + first + c;
@@ -313,20 +325,25 @@ void CheckLayout(const colorlight::Layout &layout) {
 
 void TestColorLightLayout() {
   colorlight::Layout layout; // rpi01: 4 × 64 × 64.
-  CheckLayout(layout);
+  CheckLayout(layout, {0, 1, 2, 3});
   {
     colorlight::FrameEncoder encoder(layout);
     CHECK(encoder.packets() == 256);
   }
-  layout.first_panel_right = true;
-  CheckLayout(layout);
+  // J1's panel rightmost.
+  layout.order = {3, 2, 1, 0};
+  CheckLayout(layout, {3, 2, 1, 0});
+  // Left to right: J3's panel, J1's, J4's, J2's. J1 shows the strip's
+  // second panel, J2 its fourth, J3 its first, J4 its third.
+  layout.order = {2, 0, 3, 1};
+  CheckLayout(layout, {1, 3, 0, 2});
 
   // Rows wider than a packet are split.
   colorlight::Layout wide;
   wide.panel_width = 600;
   wide.panel_height = 2;
   wide.panels = 2;
-  CheckLayout(wide);
+  CheckLayout(wide, {0, 1});
   colorlight::FrameEncoder encoder(wide);
   CHECK(encoder.packets() == 8);
   CHECK(Big16(encoder.packet(1) + 15) == 497);
