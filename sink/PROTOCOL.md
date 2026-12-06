@@ -69,7 +69,7 @@ value scaled by 257, whose light is what the CIE1931 lightness curve gives it
 Brightness and colour correction are already applied in them, and the sink
 always runs the card at full brightness. The sink maps each value onto the
 card's own gamma (LEDVision's Gamma Value, the sink's `--card-gamma`) before
-it dithers, so the card makes the same light.
+it rounds them to 8 bits, so the card makes the same light.
 
 The sequence number is for logs only: the sink notes a gap, and shows the frame
 anyway.
@@ -92,8 +92,8 @@ Both ends test against these bytes.
   never shown. The connection stays open.
 - Frames arrive at whatever rate the renderer chooses. The sink maps each one
   onto the card's gamma as it arrives. At every refresh (`--refresh-hz`), it
-  temporally dithers the latest frame down to 8 bits, sends it to the card
-  whole, then tells the card to show it.
+  rounds the latest frame to 8 bits (or, with `--dither`, temporally dithers
+  it), sends it to the card whole, then tells the card to show it.
 - When the client disconnects, or sends nothing for 3 seconds, the sink fades
   the last frame to black over 2 seconds. A new frame cancels the fade.
 - With no frame, the panels are black.

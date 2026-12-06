@@ -137,7 +137,8 @@ func (l *Live) RenderInto(pix []uint16, t time.Time, s State) {
 }
 
 // canvas is a frame in floating point, from 0 to 1 per channel. Layers work
-// here and never round to 8 bits: the sink dithers from the full precision.
+// here and never round to 8 bits: the sink maps them onto the card's curve
+// from the full precision, and rounds after.
 type canvas struct {
 	width, height int
 	pix           []float32

@@ -7,7 +7,9 @@
 // card's darkest level, and the night shifts to pure blue.
 //
 // The table maps a renderer value to the card value that makes the same light,
-// both at 16 bits, so the dithering after it is in the card's terms.
+// both at 16 bits, so the rounding after it is in the card's terms. The 16
+// bits matter: between the renderer's 8-bit 0 and 1 lie about 19 of the
+// card's 8-bit steps.
 
 #ifndef MATRIX_DISPLAY_SINK_CURVE_H
 #define MATRIX_DISPLAY_SINK_CURVE_H

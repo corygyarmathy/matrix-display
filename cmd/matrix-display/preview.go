@@ -44,7 +44,8 @@ type previewOptions struct {
 // preview renders simulated time to a video or an image, with fixture state
 // and no sink, upscaled with gaps between the pixels so it reads like the
 // panels. A monitor can't show how the panels render dark gradients, which
-// are near black and dithered by the sink: check night palettes on them.
+// are near black and mapped onto the card's curve by the sink: check night
+// palettes on them.
 func preview(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("preview", flag.ContinueOnError)
 	flags.SetOutput(out)

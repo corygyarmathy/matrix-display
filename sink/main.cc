@@ -12,11 +12,11 @@
 //   matrix-display-sink --interface=end0 [--panel-width=64] [--panel-height=64]
 //                       [--panels=4] [--panel-order=1,2,3,4]
 //                       [--refresh-hz=100] [--card-gamma=3.0] [--no-curve]
-//                       [--no-dither] [--stats]
+//                       [--dither] [--stats]
 //
 // --card-gamma is the card's own (LEDVision's Gamma Value, CARD.md), which the
-// sink maps the renderer's values onto (curve.h). --no-curve and --no-dither
-// send the values unmapped, or rounded rather than dithered, to compare on the
+// sink maps the renderer's values onto (curve.h). --no-curve sends them
+// unmapped, and --dither dithers them rather than rounding, to compare on the
 // panels.
 
 #include <algorithm>
@@ -294,7 +294,7 @@ struct Flags {
   int refresh_hz = 100;
   double card_gamma = 3.0;
   bool curve = true;
-  bool dither = true;
+  bool dither = false;
   bool stats = false;
 };
 
@@ -372,8 +372,8 @@ bool ParseFlags(int argc, char *argv[], Flags *flags) {
     } else if (std::strcmp(arg, "--no-curve") == 0) {
       flags->curve = false;
       ok = true;
-    } else if (std::strcmp(arg, "--no-dither") == 0) {
-      flags->dither = false;
+    } else if (std::strcmp(arg, "--dither") == 0) {
+      flags->dither = true;
       ok = true;
     } else if (Flag(arg, "--card-gamma", &value)) {
       ok = Gamma(value, &flags->card_gamma);
@@ -406,7 +406,7 @@ int Usage(const char *program) {
                "usage: %s --interface=IF [--panel-width=64] "
                "[--panel-height=64] [--panels=4] [--panel-order=1,2,3,4] "
                "[--refresh-hz=100] [--card-gamma=3.0] [--no-curve] "
-               "[--no-dither] [--stats]\n",
+               "[--dither] [--stats]\n",
                program);
   return 2;
 }

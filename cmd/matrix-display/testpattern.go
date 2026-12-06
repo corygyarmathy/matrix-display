@@ -20,7 +20,8 @@ var gradientColour = [3]float64{60, 30, 160}
 //     frames aren't shown whole, and jump at the panels' seams if the
 //     sink's layout doesn't match the cabling;
 //   - the bottom half is a gradient from black to the spike's indigo at
-//     --brightness percent, which shows banding if dithering isn't working.
+//     --brightness percent, which is too dark, or bands, if the sink's
+//     curve doesn't match the card's gamma.
 //
 // When it stops, the sink should fade the panels to black.
 func testPattern(ctx context.Context, args []string, out io.Writer) error {

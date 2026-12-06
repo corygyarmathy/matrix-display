@@ -25,8 +25,8 @@ func TestArtMovesSlowly(t *testing.T) {
 		f := greenwich.Render(at, State{})
 		next := greenwich.Render(at.Add(time.Second/fps), State{})
 		later := greenwich.Render(at.Add(time.Minute), State{})
-		// A tenth of an 8-bit step: far below what the sink's dithering
-		// can show from one refresh to the next.
+		// A tenth of an 8-bit step: far below what the panels can show
+		// from one refresh to the next.
 		if d := maxDiff(f, next); d > 257/10 {
 			t.Errorf("at %s, consecutive frames differ by up to %d, want at most %d", at.Format(time.Kitchen), d, 257/10)
 		}
