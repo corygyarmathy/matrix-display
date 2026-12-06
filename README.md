@@ -67,7 +67,8 @@ go test ./internal/render -run Golden -update
 ## The receiver card
 
 The card is set up once, from LEDVision on a PC, and keeps its settings once
-they are saved to it ("Save to Receivers"). With one panel on each of J1–J4,
+they are saved to it ("Save to Receivers"). rpi01's are in
+[sink/CARD.md](sink/CARD.md). With one panel on each of J1–J4,
 its cabinet is 64 wide and 256 tall: J1 drives the top 64 rows, J2 the next,
 and so on. The sink lays the strip out onto that, in the order the panels
 hang: `--panel-order` lists the port of each panel, left to right, so
