@@ -32,7 +32,8 @@ nix run . -- preview --from 2025-06-21T21:00 --out dusk.png  # one frame
 Times without a zone are local. It uses Greenwich unless `--location` names a
 file, and `--stale` shows a data source as stale throughout, to preview the
 marker. A monitor can't show how the panels render dark gradients, which are
-near black and dithered by the sink, so check night palettes on the panels.
+near black and mapped onto the card's curve by the sink, so check night
+palettes on the panels.
 
 In a video, the art moves `--motion` times faster than real time (by default
 `--speed / 60`): at a day a minute, the noise reshapes about once a second
@@ -85,12 +86,13 @@ drops once its socket is open:
 matrix-display-sink --interface=end0 --panel-width=64 --panel-height=64 --panels=4
 ```
 
-It sends 100 frames a second by default (`--refresh-hz`), each dithered
-afresh, so the card shows dark gradients without banding. The renderer's
+It sends 100 frames a second by default (`--refresh-hz`). The renderer's
 colours are in the terms of the HUB75 Bonnet the art was drawn on, and the
 sink maps them onto the card's gamma (`--card-gamma=3.0`, which must match
-LEDVision's Gamma Value). `--no-curve` and `--no-dither` turn each off, to
-compare on the panels.
+LEDVision's Gamma Value), then rounds them to 8 bits. That shows dark
+gradients without banding, and needs no dithering
+([sink/CARD.md](sink/CARD.md)). `--no-curve` sends the colours unmapped, and
+`--dither` dithers them, to compare on the panels.
 
 ## Running on the panels
 
@@ -119,8 +121,9 @@ matrix-display serve --socket /run/led-matrix/frames.sock --location "$LOCATION"
 
 With the sink running, `test-pattern` sends a sweeping bar (which tears if
 the card shows frames before they arrive whole, and breaks at the panels'
-seams if the layout is wrong) above a dark gradient (which bands if dithering
-isn't working), at the size the sink reports. Interrupting it should fade the
+seams if the layout is wrong) above a dark gradient (which is too dark, or
+bands, if the sink's curve doesn't match the card's), at the size the sink
+reports. Interrupting it should fade the
 panels to black. Stop the renderer first: the sink serves one client, and each
 new connection replaces the last.
 

@@ -83,16 +83,17 @@ much lower (see below).
   blue. Mapped, it is (31, 24, 44), on real levels. For the same light, each
   8-bit step near black is then about 3× finer than the Bonnet's (12% against
   44% at 0.1% of full), and about the same above 1%.
-- **Dithering** still flips pixels between neighbouring steps, now of the
-  card's curve. At the frame rate the card takes (see below), half the
-  Bonnet's, a flip may show as sparkle: `--no-dither` rounds instead, to
-  compare.
+- **No dithering.** Mapped and rounded, the night art and the test pattern's
+  3% gradient showed no banding on rpi01 (2026-12-06). Dithered, at the frame
+  rate the card takes (see below), half the Bonnet's, they sparkled. So the
+  sink rounds; `--dither` dithers instead, to try again at a higher frame
+  rate.
 - **Frame rate.** Frames start being skipped above about 50 a second, against
   the 98 the Bonnet was dithered at. A write-up of the protocol saw the same
   at about 60 ([hkubota, 2022](https://hkubota.wordpress.com/2022/01/31/winter-project-colorlight-5a-75b-protocol/)).
   Whether the limit is the card or the sink is open: `--stats` logs where
   each frame's time goes.
 - **Input bit depth 8/10/12 bit** suggests the card can take more than 8 bits
-  a channel, which would make dithering largely unnecessary. The known packet
+  a channel, which would make each step finer still. The known packet
   format carries 8, and two header bytes in each row packet (`0x08 0x88`)
   are unexplained; whether either selects the depth is untested.

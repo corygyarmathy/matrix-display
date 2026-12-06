@@ -1,7 +1,12 @@
-// Temporal dithering from the protocol's 16 bits per channel down to the
-// receiver card's 8. It runs once per frame sent to the card, so that each
-// refresh shows a different rounding and the eye averages them; the spike (#2)
-// showed that anything slower looks grainy.
+// From the protocol's 16 bits per channel down to the receiver card's 8:
+// rounded, as the sink does by default, or temporally dithered (--dither).
+//
+// Dithering runs once per frame sent to the card, so that each refresh shows
+// a different rounding and the eye averages them; the spike (#2) showed that
+// anything slower looks grainy. The Bonnet needed it near black. On the card,
+// once the sink maps onto its curve (curve.h), rounding shows the night art
+// without banding, and at the ~50 frames a second the card takes, dithering
+// sparkles (CARD.md).
 
 #ifndef MATRIX_DISPLAY_SINK_DITHER_H
 #define MATRIX_DISPLAY_SINK_DITHER_H
@@ -33,9 +38,8 @@ private:
   std::vector<uint16_t> error_;
 };
 
-// Rounds `n` values to 8 bits, each scaled by gain / kFullGain first, with no
-// dithering: what the card shows of them, banding and all, for comparison
-// (--no-dither).
+// Rounds `n` values to 8 bits, each scaled by gain / kFullGain first, the same
+// way at every refresh: the sink's default.
 void Round(const uint16_t *in, size_t n, uint32_t gain, uint8_t *out);
 
 } // namespace sink

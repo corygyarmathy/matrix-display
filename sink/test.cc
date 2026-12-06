@@ -629,12 +629,11 @@ void TestSinkLogsEveryDrop() {
   close(client);
 }
 
-// The curve maps each frame as it arrives; rounded, it shows the same every
+// The curve maps each frame as it arrives, and the result shows the same every
 // refresh.
 void TestSinkMapsThroughCurve() {
   sink::Config config;
   config.curve = sink::CieToCardTable(3.0);
-  config.dither = false;
   Fixture f(std::move(config));
   const int client = Connect(f.address);
   Send(client, Solid(0, 4));
@@ -651,13 +650,15 @@ void TestSinkMapsThroughCurve() {
   close(client);
 }
 
-// Without dithering, a value between two steps rounds the same way every
-// refresh; with it, both steps show.
-void TestSinkRoundsWithoutDither() {
+// By default, a value between two steps rounds the same way every refresh;
+// dithered, both steps show.
+void TestSinkRoundsByDefault() {
   const std::vector<uint16_t> between(kWidth * kHeight * 3, 257 * 10 + 100);
   for (bool dither : {false, true}) {
     sink::Config config;
-    config.dither = dither;
+    if (dither) {
+      config.dither = true;
+    }
     Fixture f(std::move(config));
     const int client = Connect(f.address);
     Send(client, Encode(0, between));
@@ -800,7 +801,7 @@ int main() {
   TestSinkDropsBadMessages();
   TestSinkLogsEveryDrop();
   TestSinkMapsThroughCurve();
-  TestSinkRoundsWithoutDither();
+  TestSinkRoundsByDefault();
   TestSinkFadesOnDisconnect();
   TestSinkFadesOnDisconnectAfterLastFrame();
   TestSinkReadsClientThatAlreadyLeft();

@@ -1,5 +1,6 @@
-// The sink's refresh loop: take frames from one client, dither the latest onto
-// the display at every refresh, and fade to black when the client goes away.
+// The sink's refresh loop: take frames from one client, map them onto the
+// card's curve, show the latest at every refresh, rounded (or dithered) to 8
+// bits, and fade to black when the client goes away.
 
 #ifndef MATRIX_DISPLAY_SINK_SINK_H
 #define MATRIX_DISPLAY_SINK_SINK_H
@@ -21,11 +22,11 @@ struct Config {
   std::chrono::milliseconds timeout{3000};
   // How long the fade to black takes.
   std::chrono::milliseconds fade{2000};
-  // Maps each value of a frame as it arrives, before it is dithered, as
+  // Maps each value of a frame as it arrives, before it is rounded, as
   // CieToCardTable's does (curve.h). Empty leaves the values unchanged.
   std::vector<uint16_t> curve;
-  // Temporal dithering at every refresh; false rounds instead.
-  bool dither = true;
+  // Temporal dithering at every refresh, instead of rounding (--dither).
+  bool dither = false;
 };
 
 class Sink {
@@ -47,7 +48,7 @@ public:
   void Run(const volatile std::sig_atomic_t *stop);
 
   // One step of Run: accepts any new client and sends it the panel message,
-  // reads whatever the client sent, and shows the latest frame, dithered and
+  // reads whatever the client sent, and shows the latest frame, rounded and
   // faded as of `now`. Blocks in Display::Show unless Idle() was already true
   // and nothing arrived.
   void Refresh(Clock::time_point now);
