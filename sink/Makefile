@@ -15,7 +15,7 @@ CXXFLAGS ?= -O2
 WERROR ?=
 CXXFLAGS += -std=c++17 -Wall -Wextra $(WERROR)
 
-CORE = activation.o dither.o protocol.o signals.o sink.o
+CORE = activation.o curve.o dither.o protocol.o signals.o sink.o
 
 matrix-display-sink: main.o colorlight.o $(CORE)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)

@@ -21,6 +21,11 @@ struct Config {
   std::chrono::milliseconds timeout{3000};
   // How long the fade to black takes.
   std::chrono::milliseconds fade{2000};
+  // Maps each value of a frame as it arrives, before it is dithered, as
+  // CieToCardTable's does (curve.h). Empty leaves the values unchanged.
+  std::vector<uint16_t> curve;
+  // Temporal dithering at every refresh; false rounds instead.
+  bool dither = true;
 };
 
 class Sink {

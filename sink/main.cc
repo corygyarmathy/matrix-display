@@ -11,7 +11,13 @@
 //
 //   matrix-display-sink --interface=end0 [--panel-width=64] [--panel-height=64]
 //                       [--panels=4] [--panel-order=1,2,3,4]
-//                       [--refresh-hz=100] [--stats]
+//                       [--refresh-hz=100] [--card-gamma=3.0] [--no-curve]
+//                       [--no-dither] [--stats]
+//
+// --card-gamma is the card's own (LEDVision's Gamma Value, CARD.md), which the
+// sink maps the renderer's values onto (curve.h). --no-curve and --no-dither
+// send the values unmapped, or rounded rather than dithered, to compare on the
+// panels.
 
 #include <algorithm>
 #include <cerrno>
@@ -34,10 +40,12 @@
 #include <sys/syscall.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "activation.h"
 #include "colorlight.h"
+#include "curve.h"
 #include "signals.h"
 #include "sink.h"
 
@@ -284,6 +292,9 @@ struct Flags {
   const char *interface = nullptr;
   colorlight::Layout layout;
   int refresh_hz = 100;
+  double card_gamma = 3.0;
+  bool curve = true;
+  bool dither = true;
   bool stats = false;
 };
 
@@ -305,6 +316,18 @@ bool PositiveInt(const char *s, int *out) {
     return false;
   }
   *out = static_cast<int>(v);
+  return true;
+}
+
+// LEDVision offers gammas from 1 to 4; allow a little either side.
+bool Gamma(const char *s, double *out) {
+  char *end;
+  errno = 0;
+  const double v = std::strtod(s, &end);
+  if (errno != 0 || *s == '\0' || *end != '\0' || !(v >= 0.5 && v <= 5)) {
+    return false;
+  }
+  *out = v;
   return true;
 }
 
@@ -346,6 +369,14 @@ bool ParseFlags(int argc, char *argv[], Flags *flags) {
       ok = PositiveInt(value, &flags->layout.panels);
     } else if (std::strcmp(arg, "--stats") == 0) {
       flags->stats = ok = true;
+    } else if (std::strcmp(arg, "--no-curve") == 0) {
+      flags->curve = false;
+      ok = true;
+    } else if (std::strcmp(arg, "--no-dither") == 0) {
+      flags->dither = false;
+      ok = true;
+    } else if (Flag(arg, "--card-gamma", &value)) {
+      ok = Gamma(value, &flags->card_gamma);
     } else if (Flag(arg, "--panel-order", &value)) {
       ok = PanelOrder(value, &flags->layout.order);
     } else if (Flag(arg, "--refresh-hz", &value)) {
@@ -374,7 +405,8 @@ int Usage(const char *program) {
   std::fprintf(stderr,
                "usage: %s --interface=IF [--panel-width=64] "
                "[--panel-height=64] [--panels=4] [--panel-order=1,2,3,4] "
-               "[--refresh-hz=100] [--stats]\n",
+               "[--refresh-hz=100] [--card-gamma=3.0] [--no-curve] "
+               "[--no-dither] [--stats]\n",
                program);
   return 2;
 }
@@ -408,13 +440,24 @@ int main(int argc, char *argv[]) {
   {
     std::random_device random;
     const uint64_t seed = uint64_t{random()} << 32 | random();
-    sink::Sink sink(listen_fd, &display, seed);
+    sink::Config config;
+    if (flags.curve) {
+      config.curve = sink::CieToCardTable(flags.card_gamma);
+    }
+    config.dither = flags.dither;
+    sink::Sink sink(listen_fd, &display, seed, std::move(config));
+    char curve[48] = "unmapped";
+    if (flags.curve) {
+      std::snprintf(curve, sizeof curve, "mapped to the card's gamma %.2f",
+                    flags.card_gamma);
+    }
     std::fprintf(stderr,
                  "showing frames on %dx%d pixels through %s, as a %dx%d "
-                 "cabinet, at %d Hz\n",
+                 "cabinet, at %d Hz, %s, %s\n",
                  display.width(), display.height(), flags.interface,
                  flags.layout.card_columns(), flags.layout.card_rows(),
-                 flags.refresh_hz);
+                 flags.refresh_hz, curve,
+                 flags.dither ? "dithered" : "rounded");
     sink.Run(stop);
   }
 
