@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "colorlight.h"
 #include "dither.h"
 #include "fake_display.h"
 #include "protocol.h"
@@ -208,6 +209,128 @@ void TestDitherGain() {
     sum += out[0];
   }
   CHECK(std::fabs(static_cast<double>(sum) / n - 127.5) < 0.02);
+}
+
+// --- ColorLight packets, against the bytes FPP sends.
+
+namespace colorlight = sink::colorlight;
+
+const std::vector<uint8_t> kAddresses = {
+    0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x22, 0x22, 0x33, 0x44, 0x55, 0x66,
+};
+
+std::vector<uint8_t> WithAddresses(std::vector<uint8_t> rest) {
+  std::vector<uint8_t> out = kAddresses;
+  out.insert(out.end(), rest.begin(), rest.end());
+  return out;
+}
+
+void TestColorLightRowHeader() {
+  std::vector<uint8_t> header(colorlight::kRowHeaderSize);
+  // Row 300, pixels 497 onwards, 3 of them.
+  colorlight::EncodeRowHeader(300, 497, 3, header.data());
+  CHECK(header == WithAddresses({0x55, 0x01, 0x2c, 0x01, 0xf1, 0x00, 0x03,
+                                 0x08, 0x88}));
+}
+
+void TestColorLightBrightness() {
+  std::vector<uint8_t> packet(colorlight::kBrightnessSize);
+  colorlight::EncodeBrightness(0xff, packet.data());
+  std::vector<uint8_t> want = WithAddresses({0x0a, 0xff, 0xff, 0xff, 0xff});
+  want.resize(colorlight::kBrightnessSize);
+  CHECK(packet == want);
+}
+
+void TestColorLightSync() {
+  std::vector<uint8_t> packet(colorlight::kSyncSize);
+  colorlight::EncodeSync(0x80, packet.data());
+  std::vector<uint8_t> want(colorlight::kSyncSize);
+  std::memcpy(want.data(), kAddresses.data(), kAddresses.size());
+  want[12] = 0x01;
+  want[13] = 0x07;
+  want[35] = 0x80;
+  want[36] = 0x05;
+  want[38] = 0x80;
+  want[39] = 0x80;
+  want[40] = 0x80;
+  CHECK(packet == want);
+}
+
+void TestColorLightLayoutCheck() {
+  colorlight::Layout layout;
+  CHECK(layout.Check() == nullptr);
+  CHECK(layout.width() == 256 && layout.height() == 64);
+  CHECK(layout.card_columns() == 64 && layout.card_rows() == 256);
+  layout.panels = 0;
+  CHECK(layout.Check() != nullptr);
+}
+
+// A strip of panels whose pixels each hold their own strip coordinates.
+std::vector<uint8_t> CoordinateFrame(const colorlight::Layout &layout) {
+  std::vector<uint8_t> rgb;
+  for (int y = 0; y < layout.height(); ++y) {
+    for (int x = 0; x < layout.width(); ++x) {
+      rgb.push_back(static_cast<uint8_t>(x));
+      rgb.push_back(static_cast<uint8_t>(y));
+      rgb.push_back(static_cast<uint8_t>(x >> 8));
+    }
+  }
+  return rgb;
+}
+
+int Big16(const uint8_t *p) { return p[0] << 8 | p[1]; }
+
+// Each card row's pixels come from the panel on that row's port.
+void CheckLayout(const colorlight::Layout &layout) {
+  colorlight::FrameEncoder encoder(layout);
+  encoder.Encode(CoordinateFrame(layout).data());
+  size_t pixels = 0;
+  int bad = 0;
+  for (size_t i = 0; i < encoder.packets(); ++i) {
+    const uint8_t *packet = encoder.packet(i);
+    bad += packet[12] != 0x55;
+    const int row = Big16(packet + 13);
+    const int first = Big16(packet + 15);
+    const int count = Big16(packet + 17);
+    bad += count > colorlight::kMaxPixelsPerPacket;
+    bad += encoder.packet_size(i) !=
+           colorlight::kRowHeaderSize + 3 * static_cast<size_t>(count);
+    const int slot = row / layout.panel_height;
+    const int panel =
+        layout.first_panel_right ? layout.panels - 1 - slot : slot;
+    for (int c = 0; c < count; ++c) {
+      const uint8_t *p = packet + colorlight::kRowHeaderSize + 3 * c;
+      const int x = panel * layout.panel_width + first + c;
+      bad += p[0] != static_cast<uint8_t>(x);
+      bad += p[1] != static_cast<uint8_t>(row % layout.panel_height);
+      bad += p[2] != static_cast<uint8_t>(x >> 8);
+    }
+    pixels += static_cast<size_t>(count);
+  }
+  CHECK(bad == 0);
+  CHECK(pixels == static_cast<size_t>(layout.width()) * layout.height());
+}
+
+void TestColorLightLayout() {
+  colorlight::Layout layout; // rpi01: 4 × 64 × 64.
+  CheckLayout(layout);
+  {
+    colorlight::FrameEncoder encoder(layout);
+    CHECK(encoder.packets() == 256);
+  }
+  layout.first_panel_right = true;
+  CheckLayout(layout);
+
+  // Rows wider than a packet are split.
+  colorlight::Layout wide;
+  wide.panel_width = 600;
+  wide.panel_height = 2;
+  wide.panels = 2;
+  CheckLayout(wide);
+  colorlight::FrameEncoder encoder(wide);
+  CHECK(encoder.packets() == 8);
+  CHECK(Big16(encoder.packet(1) + 15) == 497);
+  CHECK(Big16(encoder.packet(1) + 17) == 103);
 }
 
 // --- The refresh loop, over real sockets with a fake display.
@@ -535,6 +658,11 @@ int main() {
   TestDitherExactValues();
   TestDitherPhasesDiffer();
   TestDitherGain();
+  TestColorLightRowHeader();
+  TestColorLightBrightness();
+  TestColorLightSync();
+  TestColorLightLayoutCheck();
+  TestColorLightLayout();
   TestSinkStartsBlank();
   TestSinkSendsPanelSize();
   TestSinkShowsLatestFrame();

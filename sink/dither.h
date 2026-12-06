@@ -1,5 +1,5 @@
 // Temporal dithering from the protocol's 16 bits per channel down to the
-// library's 8. It runs once per panel refresh, so that each refresh shows a
+// receiver card's 8. It runs once per frame sent to the card, so that each refresh shows a
 // different rounding and the eye averages them; the spike (#2) showed that
 // anything slower looks grainy.
 

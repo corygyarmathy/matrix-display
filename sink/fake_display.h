@@ -14,7 +14,8 @@ namespace sink {
 
 class FakeDisplay : public Display {
 public:
-  // `refresh` is how long Show takes, standing in for the wait for vsync.
+  // `refresh` is how long Show takes, standing in for the real display's
+  // pacing.
   FakeDisplay(int width, int height,
               std::chrono::microseconds refresh = std::chrono::microseconds{0})
       : width_(width), height_(height), refresh_(refresh),

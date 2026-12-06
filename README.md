@@ -1,7 +1,7 @@
 # matrix-display
 
 An ambient display for four 64×64 HUB75 LED panels in a row above a desk,
-driven by a Raspberry Pi 4. It shows a slow gradient that follows the sun, and
+driven by a Raspberry Pi 4 through a ColorLight 5A-75B receiver card. It shows a slow gradient that follows the sun, and
 shows homelab alerts and upcoming calendar events only when they need
 attention.
 
@@ -10,10 +10,10 @@ It is two programs:
 - `matrix-display` (`cmd/matrix-display`, Go): the renderer. It runs
   unprivileged, reads from the network and computes every frame.
 - `matrix-display-sink` (`sink/`, C++): the only process that touches the
-  panels, through
-  [rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix). It
-  receives frames from the renderer over a unix socket, in the protocol that
-  [sink/PROTOCOL.md](sink/PROTOCOL.md) describes.
+  panels. It receives frames from the renderer over a unix socket, in the
+  protocol that [sink/PROTOCOL.md](sink/PROTOCOL.md) describes, and sends them
+  to the receiver card as raw Ethernet packets
+  ([sink/colorlight.h](sink/colorlight.h)).
 
 The design, and the map of the work, is
 [#1](https://github.com/corygyarmathy/matrix-display/issues/1).
@@ -50,7 +50,7 @@ amber in golden hour, to a soft blue by day. The art direction is
 
 - `--east left|right`: the end of the strip that faces east (default `left`).
 - `--ceiling 0.4`: the brightest it gets, at noon, as a fraction of full
-  brightness, as the library's `--led-brightness` would set it. The night
+  brightness. The night
   field doesn't change with it, so below about 0.16, the night field's
   brightest, the day is dimmer than the night.
 - `--reshape 24s` and `--drift 1`: how long the noise takes to change shape,
@@ -63,6 +63,27 @@ change to the art that is meant, look at the change, then rewrite them:
 ```sh
 go test ./internal/render -run Golden -update
 ```
+
+## The receiver card
+
+The card is set up once, from LEDVision on a PC, and keeps its settings once
+they are saved to it ("Save to Receivers"). With one panel on each of J1–J4,
+its cabinet is 64 wide and 256 tall: J1 drives the top 64 rows, J2 the next,
+and so on. The sink lays the strip out onto that; `--first-panel right` says
+J1's panel is the strip's rightmost. Set "No Signal Action" to a black screen,
+so a crashed Pi doesn't leave a frame up.
+
+The card plugs straight into the Pi's Ethernet port, at gigabit, and that
+port carries nothing else: the Pi reaches the network over Wi-Fi. The sink
+runs as an unprivileged user with `AmbientCapabilities=CAP_NET_RAW`, which it
+drops once its socket is open:
+
+```sh
+matrix-display-sink --interface=eth0 --panel-width=64 --panel-height=64 --panels=4
+```
+
+It sends 100 frames a second by default (`--refresh-hz`), each dithered
+afresh, so the card shows dark gradients without banding.
 
 ## Running on the panels
 
@@ -90,7 +111,8 @@ matrix-display serve --socket /run/led-matrix/frames.sock --location "$LOCATION"
 ## Checking the panels
 
 With the sink running, `test-pattern` sends a sweeping bar (which tears if
-frames aren't swapped on vsync) above a dark gradient (which bands if dithering
+the card shows frames before they arrive whole, and breaks at the panels'
+seams if the layout is wrong) above a dark gradient (which bands if dithering
 isn't working), at the size the sink reports. Interrupting it should fade the
 panels to black. Stop the renderer first: the sink serves one client, and each
 new connection replaces the last.
@@ -105,16 +127,13 @@ matrix-display test-pattern --socket /run/led-matrix/frames.sock --brightness 3
 nix build .#matrix-display
 nix build .#matrix-display-sink
 nix flake check   # what CI runs
-nix develop       # Go, a C++ toolchain and the library
+nix develop       # Go and a C++ toolchain
 make -C sink check  # the sink's unit tests, in the dev shell
 nix fmt
 ```
 
-Consumers use `overlays.default`, which adds both packages and links the sink
-against the consumer's own `rpi-rgb-led-matrix`, or this repo's pinned copy
-when the consumer has none.
+Consumers use `overlays.default`, which adds both packages.
 
 ## Licence
 
-GPL-2.0-only (see [LICENSE](LICENSE)), because the sink links
-rpi-rgb-led-matrix.
+GPL-2.0-only (see [LICENSE](LICENSE)).

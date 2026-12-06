@@ -17,7 +17,8 @@ var gradientColour = [3]float64{60, 30, 160}
 // ctx ends, for checking the panels by eye (#5):
 //
 //   - the top half has a bar sweeping left to right, whose edges tear if
-//     frames aren't swapped on vsync;
+//     frames aren't shown whole, and jump at the panels' seams if the
+//     sink's layout doesn't match the cabling;
 //   - the bottom half is a gradient from black to the spike's indigo at
 //     --brightness percent, which shows banding if dithering isn't working.
 //

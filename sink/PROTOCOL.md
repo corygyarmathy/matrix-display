@@ -28,8 +28,8 @@ message with the panels' size. It is the only message the sink sends.
 |      8 |    4 | width   | the panels' width, in pixels  |
 |     12 |    4 | height  | the panels' height, in pixels |
 
-`width` and `height` are the size of the sink's canvas, as its `--led-*` flags
-configure it after any pixel mapper: 256 × 64 on rpi01. A client that gets a
+`width` and `height` are the size of the panels' strip, as the sink's
+`--panel-*` flags give it: 256 × 64 on rpi01. A client that gets a
 version it doesn't speak should close the connection rather than send frames
 the sink would drop.
 
@@ -63,11 +63,11 @@ green, blue. `width` and `height` are the ones the panel message gave (so on
 rpi01 a frame message is 98,320 bytes). They are not in the header, and the
 sink rejects a message of any other size.
 
-A value of 65535 is full brightness. The values are what the library's 8-bit
-input would be, scaled by 257, so brightness and colour correction are already
-applied in them: the library's CIE1931 correction still runs after the sink
-dithers to 8 bits, and the sink always runs the panels at
-`SetBrightness(100)`.
+A value of 65535 is full brightness. The values are what the receiver card's
+8-bit input would be, scaled by 257, so brightness and colour correction are
+already applied in them: the card's own gamma (LEDVision's Gamma Value) still
+runs after the sink dithers to 8 bits, and the sink always runs the card at
+full brightness.
 
 The sequence number is for logs only: the sink notes a gap, and shows the frame
 anyway.
@@ -88,9 +88,9 @@ Both ends test against these bytes.
 
 - A message with the wrong magic, version or size is dropped and logged, and
   never shown. The connection stays open.
-- Frames arrive at whatever rate the renderer chooses. On every panel refresh,
-  the sink temporally dithers the latest frame down to 8 bits and swaps it in
-  on vsync.
+- Frames arrive at whatever rate the renderer chooses. At every refresh
+  (`--refresh-hz`), the sink temporally dithers the latest frame down to 8
+  bits, sends it to the card whole, then tells the card to show it.
 - When the client disconnects, or sends nothing for 3 seconds, the sink fades
   the last frame to black over 2 seconds. A new frame cancels the fade.
 - With no frame, the panels are black.

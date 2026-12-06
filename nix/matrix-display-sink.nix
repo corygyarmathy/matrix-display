@@ -1,10 +1,8 @@
-# The sink: the only process that touches the panels. overlays.default in
-# flake.nix decides which `rpi-rgb-led-matrix` it gets.
+# The sink: the only process that touches the panels, through a ColorLight
+# receiver card on an Ethernet port. It needs only libc.
 {
   lib,
   stdenv,
-  pkg-config,
-  rpi-rgb-led-matrix,
 }:
 
 stdenv.mkDerivation {
@@ -19,9 +17,6 @@ stdenv.mkDerivation {
     ];
   };
 
-  nativeBuildInputs = [ pkg-config ];
-  buildInputs = [ rpi-rgb-led-matrix ];
-
   makeFlags = [ "PREFIX=${placeholder "out"}" ];
   enableParallelBuilding = true;
 
@@ -30,9 +25,8 @@ stdenv.mkDerivation {
   checkTarget = "check";
 
   meta = {
-    description = "Puts frames from matrix-display on HUB75 LED panels";
+    description = "Puts frames from matrix-display on LED panels behind a ColorLight receiver card";
     homepage = "https://github.com/corygyarmathy/matrix-display";
-    # Links rpi-rgb-led-matrix, which is GPL-2.0-only.
     license = lib.licenses.gpl2Only;
     platforms = lib.platforms.linux;
     mainProgram = "matrix-display-sink";

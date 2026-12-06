@@ -1,5 +1,5 @@
 {
-  description = "An ambient display for a 256x64 HUB75 LED strip";
+  description = "An ambient display for a 256x64 LED strip behind a ColorLight receiver card";
 
   inputs = {
     # The channel rpi01 runs (dotfiles' nixpkgs-stable), so CI builds with the
@@ -41,16 +41,10 @@
       pkgsCrossFor = system: (pkgsFor system).pkgsCross.aarch64-multiplatform;
     in
     {
-      # What dotfiles consumes. The sink links the `rpi-rgb-led-matrix` of the
-      # pkgs this is applied to, so on rpi01 it uses dotfiles' pinned library.
-      # A pkgs without one (nixpkgs has none) gets ./nix/rpi-rgb-led-matrix.nix,
-      # which is also what this repo's own builds and CI use.
+      # What dotfiles consumes.
       overlays.default = final: _prev: {
         matrix-display = final.callPackage ./nix/matrix-display.nix { };
-        matrix-display-sink = final.callPackage ./nix/matrix-display-sink.nix {
-          rpi-rgb-led-matrix =
-            final.rpi-rgb-led-matrix or (final.callPackage ./nix/rpi-rgb-led-matrix.nix { });
-        };
+        matrix-display-sink = final.callPackage ./nix/matrix-display-sink.nix { };
       };
 
       packages = forAllSystems (
@@ -111,26 +105,6 @@
         let
           pkgs = pkgsFor system;
 
-          # A stand-in for the library a consumer like dotfiles provides. It
-          # is only compared, never built.
-          consumerLibrary = pkgs.runCommand "consumer-rpi-rgb-led-matrix" { } "mkdir $out";
-          consumerPkgs = import nixpkgs {
-            inherit system;
-            overlays = [
-              (_final: _prev: { rpi-rgb-led-matrix = consumerLibrary; })
-              self.overlays.default
-            ];
-          };
-          sinkInputs = map (d: d.outPath) consumerPkgs.matrix-display-sink.buildInputs;
-
-          # Stock nixpkgs, which has no rpi-rgb-led-matrix of its own.
-          fallbackPkgs = import nixpkgs {
-            inherit system;
-            overlays = [ self.overlays.default ];
-          };
-          fetchedLibrary = fallbackPkgs.callPackage ./nix/rpi-rgb-led-matrix.nix { };
-          fallbackSinkInputs = map (d: d.outPath) fallbackPkgs.matrix-display-sink.buildInputs;
-
           fakeSink = pkgs.matrix-display-sink.overrideAttrs {
             pname = "matrix-display-sink-fake";
             buildFlags = [ "matrix-display-sink-fake" ];
@@ -141,22 +115,6 @@
         # Every package builds (and the renderer's tests run in its build).
         builtins.removeAttrs self.packages.${system} [ "default" ]
         // {
-          overlay-uses-consumer-library =
-            assert lib.assertMsg (
-              consumerPkgs.rpi-rgb-led-matrix.outPath == consumerLibrary.outPath
-            ) "overlays.default replaced the consumer's rpi-rgb-led-matrix";
-            assert lib.assertMsg (builtins.elem consumerLibrary.outPath sinkInputs)
-              "matrix-display-sink does not link the consumer's rpi-rgb-led-matrix";
-            pkgs.runCommand "overlay-uses-consumer-library" { } "touch $out";
-
-          overlay-falls-back-to-fetched-library =
-            assert lib.assertMsg (
-              !(fallbackPkgs ? rpi-rgb-led-matrix)
-            ) "nixpkgs now has rpi-rgb-led-matrix, so this check no longer tests the fallback";
-            assert lib.assertMsg (builtins.elem fetchedLibrary.outPath fallbackSinkInputs)
-              "matrix-display-sink does not fall back to ./nix/rpi-rgb-led-matrix.nix";
-            pkgs.runCommand "overlay-falls-back-to-fetched-library" { } "touch $out";
-
           # The renderer's writer against the sink's own code, built with a
           # fake display: frames sent by internal/sinkproto arrive unchanged.
           sink-roundtrip = pkgs.matrix-display.overrideAttrs (old: {

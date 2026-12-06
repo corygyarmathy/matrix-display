@@ -14,8 +14,8 @@ public:
   virtual int height() const = 0;
 
   // Shows width × height × 3 bytes of RGB, rows top to bottom, at the next
-  // refresh, and returns once it is on screen. The panels refresh at about
-  // 100 Hz, so this is what paces the sink.
+  // refresh, and returns once it is on screen. The display refreshes at about
+  // 100 Hz (--refresh-hz), so this is what paces the sink.
   virtual void Show(const uint8_t *rgb) = 0;
 };
 
