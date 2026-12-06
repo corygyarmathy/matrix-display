@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "colorlight.h"
+#include "curve.h"
 #include "dither.h"
 #include "fake_display.h"
 #include "protocol.h"
@@ -209,6 +210,67 @@ void TestDitherGain() {
     sum += out[0];
   }
   CHECK(std::fabs(static_cast<double>(sum) / n - 127.5) < 0.02);
+}
+
+void TestRound() {
+  const std::vector<uint16_t> in = {0, 128, 129, 257 * 10 + 100, 65535};
+  std::vector<uint8_t> out(in.size());
+  for (int step = 0; step < 3; ++step) {
+    sink::Round(in.data(), in.size(), sink::kFullGain, out.data());
+    CHECK((out == std::vector<uint8_t>{0, 0, 1, 10, 255}));
+  }
+  // Half of 65535 is 32767, which is 127.5 steps less a little.
+  sink::Round(in.data(), in.size(), sink::kFullGain / 2, out.data());
+  CHECK(out[4] == 127);
+}
+
+// --- The curve from the renderer's terms to the card's.
+
+void TestCieLight() {
+  CHECK(sink::CieLight(0) == 0);
+  CHECK(std::fabs(sink::CieLight(65535) - 1) < 1e-12);
+  // The toe: an 8-bit 1 is L* 0.39, about 0.9 levels of the Bonnet's 2047.
+  CHECK(std::fabs(sink::CieLight(257) * 2047 - 0.89) < 0.01);
+  // Above L* 8, the cube: an 8-bit 40 is about 41.7 levels.
+  CHECK(std::fabs(sink::CieLight(40 * 257) * 2047 - 41.7) < 0.1);
+}
+
+void TestCurveEnds() {
+  for (double gamma : {1.0, 2.2, 3.0, 4.0}) {
+    const std::vector<uint16_t> table = sink::CieToCardTable(gamma);
+    CHECK(table.size() == 65536);
+    CHECK(table.front() == 0);
+    CHECK(table.back() == 65535);
+    int falls = 0;
+    for (size_t i = 1; i < table.size(); ++i) {
+      falls += table[i] < table[i - 1];
+    }
+    CHECK(falls == 0);
+  }
+}
+
+// Each value makes the same light on the card, through its gamma, as it did
+// on the Bonnet.
+void TestCurveKeepsLight() {
+  for (double gamma : {1.0, 3.0}) {
+    const std::vector<uint16_t> table = sink::CieToCardTable(gamma);
+    int bad = 0;
+    for (int v8 = 1; v8 <= 255; ++v8) {
+      const uint16_t v = static_cast<uint16_t>(v8 * 257);
+      const double exact = 65535 * std::pow(sink::CieLight(v), 1 / gamma);
+      bad += std::fabs(table[v] - exact) > 0.5;
+    }
+    CHECK(bad == 0);
+  }
+}
+
+// The night palette's darkest, (4, 2, 12), lands on real card levels at gamma
+// 3, where unmapped it is below the card's darkest (an 8-bit 13).
+void TestCurveNight() {
+  const std::vector<uint16_t> table = sink::CieToCardTable(3.0);
+  CHECK(std::fabs(table[4 * 257] / 257.0 - 30.66) < 0.05);
+  CHECK(std::fabs(table[2 * 257] / 257.0 - 24.34) < 0.05);
+  CHECK(std::fabs(table[12 * 257] / 257.0 - 44.22) < 0.05);
 }
 
 // --- ColorLight packets, against the bytes FPP sends.
@@ -473,7 +535,8 @@ struct Fixture {
   Clock::time_point t0 = Clock::now();
   std::vector<std::vector<uint8_t>> observed;
 
-  Fixture() : sink(Listen(&address), &display, /*seed=*/9) {
+  explicit Fixture(sink::Config config = {})
+      : sink(Listen(&address), &display, /*seed=*/9, std::move(config)) {
     sink.set_on_frame([this](const uint8_t *message, size_t length) {
       observed.emplace_back(message, message + length);
     });
@@ -564,6 +627,52 @@ void TestSinkLogsEveryDrop() {
   CHECK(later.find("dropped 2 bad message(s)") != std::string::npos);
   CHECK(later.find("(9 bytes)") != std::string::npos);
   close(client);
+}
+
+// The curve maps each frame as it arrives; rounded, it shows the same every
+// refresh.
+void TestSinkMapsThroughCurve() {
+  sink::Config config;
+  config.curve = sink::CieToCardTable(3.0);
+  config.dither = false;
+  Fixture f(std::move(config));
+  const int client = Connect(f.address);
+  Send(client, Solid(0, 4));
+  f.sink.Refresh(f.t0);
+  CHECK(Shows(f.display, 31));
+  f.sink.Refresh(f.t0 + milliseconds{10});
+  CHECK(Shows(f.display, 31));
+  Send(client, Solid(1, 255));
+  f.sink.Refresh(f.t0 + milliseconds{20});
+  CHECK(Shows(f.display, 255));
+  Send(client, Solid(2, 0));
+  f.sink.Refresh(f.t0 + milliseconds{30});
+  CHECK(Shows(f.display, 0));
+  close(client);
+}
+
+// Without dithering, a value between two steps rounds the same way every
+// refresh; with it, both steps show.
+void TestSinkRoundsWithoutDither() {
+  const std::vector<uint16_t> between(kWidth * kHeight * 3, 257 * 10 + 100);
+  for (bool dither : {false, true}) {
+    sink::Config config;
+    config.dither = dither;
+    Fixture f(std::move(config));
+    const int client = Connect(f.address);
+    Send(client, Encode(0, between));
+    bool saw[2] = {false, false};
+    for (int step = 0; step < 20; ++step) {
+      f.sink.Refresh(f.t0 + milliseconds{10 * step});
+      for (uint8_t v : f.display.shown()) {
+        CHECK(v == 10 || v == 11);
+        saw[v == 11] = true;
+      }
+    }
+    CHECK(saw[0]);
+    CHECK(saw[1] == dither);
+    close(client);
+  }
 }
 
 void TestSinkFadesOnDisconnect() {
@@ -675,6 +784,11 @@ int main() {
   TestDitherExactValues();
   TestDitherPhasesDiffer();
   TestDitherGain();
+  TestRound();
+  TestCieLight();
+  TestCurveEnds();
+  TestCurveKeepsLight();
+  TestCurveNight();
   TestColorLightRowHeader();
   TestColorLightBrightness();
   TestColorLightSync();
@@ -685,6 +799,8 @@ int main() {
   TestSinkShowsLatestFrame();
   TestSinkDropsBadMessages();
   TestSinkLogsEveryDrop();
+  TestSinkMapsThroughCurve();
+  TestSinkRoundsWithoutDither();
   TestSinkFadesOnDisconnect();
   TestSinkFadesOnDisconnectAfterLastFrame();
   TestSinkReadsClientThatAlreadyLeft();

@@ -86,7 +86,11 @@ matrix-display-sink --interface=end0 --panel-width=64 --panel-height=64 --panels
 ```
 
 It sends 100 frames a second by default (`--refresh-hz`), each dithered
-afresh, so the card shows dark gradients without banding.
+afresh, so the card shows dark gradients without banding. The renderer's
+colours are in the terms of the HUB75 Bonnet the art was drawn on, and the
+sink maps them onto the card's gamma (`--card-gamma=3.0`, which must match
+LEDVision's Gamma Value). `--no-curve` and `--no-dither` turn each off, to
+compare on the panels.
 
 ## Running on the panels
 

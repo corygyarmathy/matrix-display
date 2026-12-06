@@ -63,11 +63,13 @@ green, blue. `width` and `height` are the ones the panel message gave (so on
 rpi01 a frame message is 98,320 bytes). They are not in the header, and the
 sink rejects a message of any other size.
 
-A value of 65535 is full brightness. The values are what the receiver card's
-8-bit input would be, scaled by 257, so brightness and colour correction are
-already applied in them: the card's own gamma (LEDVision's Gamma Value) still
-runs after the sink dithers to 8 bits, and the sink always runs the card at
-full brightness.
+A value of 65535 is full brightness. The values are perceptual: an 8-bit
+value scaled by 257, whose light is what the CIE1931 lightness curve gives it
+(as the HUB75 Bonnet's library showed it, which the art was drawn against).
+Brightness and colour correction are already applied in them, and the sink
+always runs the card at full brightness. The sink maps each value onto the
+card's own gamma (LEDVision's Gamma Value, the sink's `--card-gamma`) before
+it dithers, so the card makes the same light.
 
 The sequence number is for logs only: the sink notes a gap, and shows the frame
 anyway.
@@ -88,9 +90,10 @@ Both ends test against these bytes.
 
 - A message with the wrong magic, version or size is dropped and logged, and
   never shown. The connection stays open.
-- Frames arrive at whatever rate the renderer chooses. At every refresh
-  (`--refresh-hz`), the sink temporally dithers the latest frame down to 8
-  bits, sends it to the card whole, then tells the card to show it.
+- Frames arrive at whatever rate the renderer chooses. The sink maps each one
+  onto the card's gamma as it arrives. At every refresh (`--refresh-hz`), it
+  temporally dithers the latest frame down to 8 bits, sends it to the card
+  whole, then tells the card to show it.
 - When the client disconnects, or sends nothing for 3 seconds, the sink fades
   the last frame to black over 2 seconds. A new frame cancels the fade.
 - With no frame, the panels are black.

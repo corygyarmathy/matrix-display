@@ -33,6 +33,11 @@ private:
   std::vector<uint16_t> error_;
 };
 
+// Rounds `n` values to 8 bits, each scaled by gain / kFullGain first, with no
+// dithering: what the card shows of them, banding and all, for comparison
+// (--no-dither).
+void Round(const uint16_t *in, size_t n, uint32_t gain, uint8_t *out);
+
 } // namespace sink
 
 #endif

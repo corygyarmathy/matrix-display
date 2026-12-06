@@ -74,9 +74,19 @@ much lower (see below).
   is one, 20 is four and 30 is thirteen. So inputs below about 13 are
   sub-level, and the card's "balanced low gray" mode has to fake them, while
   above that each 8-bit step is a big jump in light: 16% at an input of 20, 10% at
-  30, 5% at 60. The sink's
-  temporal dithering flips pixels between neighbouring steps, and at the
-  frame rate the card takes, that shows as sparkle.
+  30, 5% at 60.
+- **The sink maps onto that gamma** (`--card-gamma`, 3.0 by default, which
+  must match this setting). The renderer's values are in the Bonnet's terms,
+  CIE1931 with a straight toe near black ([curve.h](curve.h)). Sent unmapped
+  (`--no-curve`), the night field's darkest, (4, 2, 12), is about 450× dimmer
+  than drawn and below the card's darkest level, and the night turns pure
+  blue. Mapped, it is (31, 24, 44), on real levels. For the same light, each
+  8-bit step near black is then about 3× finer than the Bonnet's (12% against
+  44% at 0.1% of full), and about the same above 1%.
+- **Dithering** still flips pixels between neighbouring steps, now of the
+  card's curve. At the frame rate the card takes (see below), half the
+  Bonnet's, a flip may show as sparkle: `--no-dither` rounds instead, to
+  compare.
 - **Frame rate.** Frames start being skipped above about 50 a second, against
   the 98 the Bonnet was dithered at. A write-up of the protocol saw the same
   at about 60 ([hkubota, 2022](https://hkubota.wordpress.com/2022/01/31/winter-project-colorlight-5a-75b-protocol/)).

@@ -34,4 +34,11 @@ void Ditherer::Step(const uint16_t *in, uint32_t gain, uint8_t *out) {
   }
 }
 
+void Round(const uint16_t *in, size_t n, uint32_t gain, uint8_t *out) {
+  for (size_t i = 0; i < n; ++i) {
+    const uint32_t value = (in[i] * gain) >> 16;
+    out[i] = static_cast<uint8_t>((value + kStep / 2) / kStep);
+  }
+}
+
 } // namespace sink

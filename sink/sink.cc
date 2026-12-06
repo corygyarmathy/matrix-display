@@ -9,6 +9,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "curve.h"
 #include "protocol.h"
 
 namespace sink {
@@ -58,7 +59,11 @@ void Sink::Refresh(Clock::time_point now) {
     return;
   }
   blank_shown_ = false;
-  ditherer_.Step(frame_.data(), gain, out_.data());
+  if (config_.dither) {
+    ditherer_.Step(frame_.data(), gain, out_.data());
+  } else {
+    Round(frame_.data(), frame_.size(), gain, out_.data());
+  }
   display_->Show(out_.data());
 }
 
@@ -157,6 +162,9 @@ void Sink::Read(Clock::time_point now) {
 
   if (got_frame) {
     DecodePixels(latest_.data() + kHeaderSize, frame_.size(), frame_.data());
+    if (!config_.curve.empty()) {
+      ApplyTable(config_.curve, frame_.data(), frame_.size());
+    }
     has_frame_ = true;
     fade_start_ = now + config_.timeout;
   }
@@ -192,7 +200,8 @@ uint32_t Sink::Gain(Clock::time_point now) const {
   if (elapsed >= fade) {
     return 0;
   }
-  // Linear in the pixel values, which are already perceptual.
+  // Linear in the pixel values, which are already perceptual (in the card's
+  // terms, once the curve has mapped them).
   return static_cast<uint32_t>(kFullGain -
                                kFullGain * elapsed.count() / fade.count());
 }
