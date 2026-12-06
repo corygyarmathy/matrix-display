@@ -11,7 +11,7 @@
 //
 //   matrix-display-sink --interface=end0 [--panel-width=64] [--panel-height=64]
 //                       [--panels=4] [--panel-order=1,2,3,4]
-//                       [--refresh-hz=100]
+//                       [--refresh-hz=100] [--stats]
 
 #include <algorithm>
 #include <cerrno>
@@ -138,10 +138,10 @@ bool DropCapabilities() {
 class ColorLightDisplay : public sink::Display {
 public:
   ColorLightDisplay(int fd, const colorlight::Layout &layout,
-                    Clock::duration period)
-      : fd_(fd), layout_(layout), period_(period), encoder_(layout),
-        messages_(encoder_.packets() + 1), iovecs_(messages_.size()),
-        next_(Clock::now()) {
+                    Clock::duration period, bool stats)
+      : fd_(fd), layout_(layout), period_(period), stats_(stats),
+        encoder_(layout), messages_(encoder_.packets() + 1),
+        iovecs_(messages_.size()), next_(Clock::now()) {
     colorlight::EncodeBrightness(kCardBrightness, brightness_);
     colorlight::EncodeSync(kCardBrightness, sync_);
     // The brightness first, then the rows; the encoder's packets never move.
@@ -164,11 +164,17 @@ public:
   void Show(const uint8_t *rgb) override {
     encoder_.Encode(rgb);
     std::this_thread::sleep_until(next_);
+    const auto start = Clock::now();
     if (SendRows()) {
+      const auto sent = Clock::now();
       WaitForQueue();
+      const auto drained = Clock::now();
       std::this_thread::sleep_for(kSyncGap);
       if (send(fd_, sync_, sizeof sync_, 0) < 0) {
         LogError("sending the sync packet");
+      }
+      if (stats_) {
+        Count(start, sent, drained);
       }
     }
     next_ = std::max(next_ + period_, Clock::now());
@@ -190,6 +196,45 @@ private:
       sent += static_cast<size_t>(n);
     }
     return true;
+  }
+
+  // With --stats, every few seconds: how many frames went out, and where each
+  // one's time went.
+  void Count(Clock::time_point start, Clock::time_point sent,
+             Clock::time_point drained) {
+    using std::chrono::duration;
+    const double send_ms = duration<double, std::milli>(sent - start).count();
+    const double drain_ms =
+        duration<double, std::milli>(drained - sent).count();
+    ++stat_frames_;
+    stat_send_max_ = std::max(stat_send_max_, send_ms);
+    stat_drain_max_ = std::max(stat_drain_max_, drain_ms);
+    stat_drain_total_ += drain_ms;
+    if (drained - sent >= kMaxDrain) {
+      ++stat_drain_timeouts_;
+      int queued = 0;
+      ioctl(fd_, SIOCOUTQ, &queued);
+      stat_queued_ = queued;
+    }
+    const auto now = Clock::now();
+    if (stat_since_ == Clock::time_point{}) {
+      stat_since_ = now;
+      return;
+    }
+    const double seconds = duration<double>(now - stat_since_).count();
+    if (seconds < 5) {
+      return;
+    }
+    std::fprintf(stderr,
+                 "stats: %.1f frames/s; send max %.2f ms; drain mean %.2f "
+                 "max %.2f ms, timed out %zu times (last left %d bytes)\n",
+                 stat_frames_ / seconds, stat_send_max_,
+                 stat_drain_total_ / stat_frames_, stat_drain_max_,
+                 stat_drain_timeouts_, stat_queued_);
+    stat_since_ = now;
+    stat_frames_ = stat_drain_timeouts_ = 0;
+    stat_send_max_ = stat_drain_max_ = stat_drain_total_ = 0;
+    stat_queued_ = 0;
   }
 
   // Until the rows have left the socket, or kMaxDrain passes.
@@ -220,6 +265,11 @@ private:
   const int fd_;
   const colorlight::Layout layout_;
   const Clock::duration period_;
+  const bool stats_;
+  Clock::time_point stat_since_;
+  size_t stat_frames_ = 0, stat_drain_timeouts_ = 0;
+  double stat_send_max_ = 0, stat_drain_max_ = 0, stat_drain_total_ = 0;
+  int stat_queued_ = 0;
   colorlight::FrameEncoder encoder_;
   uint8_t brightness_[colorlight::kBrightnessSize];
   uint8_t sync_[colorlight::kSyncSize];
@@ -234,6 +284,7 @@ struct Flags {
   const char *interface = nullptr;
   colorlight::Layout layout;
   int refresh_hz = 100;
+  bool stats = false;
 };
 
 // Matches --name=value, and points *value at the value.
@@ -293,6 +344,8 @@ bool ParseFlags(int argc, char *argv[], Flags *flags) {
       ok = PositiveInt(value, &flags->layout.panel_height);
     } else if (Flag(arg, "--panels", &value)) {
       ok = PositiveInt(value, &flags->layout.panels);
+    } else if (std::strcmp(arg, "--stats") == 0) {
+      flags->stats = ok = true;
     } else if (Flag(arg, "--panel-order", &value)) {
       ok = PanelOrder(value, &flags->layout.order);
     } else if (Flag(arg, "--refresh-hz", &value)) {
@@ -321,7 +374,7 @@ int Usage(const char *program) {
   std::fprintf(stderr,
                "usage: %s --interface=IF [--panel-width=64] "
                "[--panel-height=64] [--panels=4] [--panel-order=1,2,3,4] "
-               "[--refresh-hz=100]\n",
+               "[--refresh-hz=100] [--stats]\n",
                program);
   return 2;
 }
@@ -351,7 +404,7 @@ int main(int argc, char *argv[]) {
   const auto period =
       std::chrono::duration_cast<Clock::duration>(std::chrono::seconds{1}) /
       flags.refresh_hz;
-  ColorLightDisplay display(link_fd, flags.layout, period);
+  ColorLightDisplay display(link_fd, flags.layout, period, flags.stats);
   {
     std::random_device random;
     const uint64_t seed = uint64_t{random()} << 32 | random();
