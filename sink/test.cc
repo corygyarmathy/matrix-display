@@ -229,8 +229,8 @@ void TestColorLightRowHeader() {
   std::vector<uint8_t> header(colorlight::kRowHeaderSize);
   // Row 300, pixels 497 onwards, 3 of them.
   colorlight::EncodeRowHeader(300, 497, 3, header.data());
-  CHECK(header == WithAddresses({0x55, 0x01, 0x2c, 0x01, 0xf1, 0x00, 0x03,
-                                 0x08, 0x88}));
+  CHECK(header ==
+        WithAddresses({0x55, 0x01, 0x2c, 0x01, 0xf1, 0x00, 0x03, 0x08, 0x88}));
 }
 
 void TestColorLightBrightness() {

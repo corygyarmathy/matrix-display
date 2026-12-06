@@ -1,7 +1,7 @@
 // Temporal dithering from the protocol's 16 bits per channel down to the
-// receiver card's 8. It runs once per frame sent to the card, so that each refresh shows a
-// different rounding and the eye averages them; the spike (#2) showed that
-// anything slower looks grainy.
+// receiver card's 8. It runs once per frame sent to the card, so that each
+// refresh shows a different rounding and the eye averages them; the spike (#2)
+// showed that anything slower looks grainy.
 
 #ifndef MATRIX_DISPLAY_SINK_DITHER_H
 #define MATRIX_DISPLAY_SINK_DITHER_H

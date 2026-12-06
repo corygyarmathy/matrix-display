@@ -68,7 +68,8 @@ void CheckInterface(const char *interface) {
   const std::string state = ReadLine(dir + "operstate");
   if (state != "up") {
     std::fprintf(stderr, "warning: %s is %s, not up: is the card connected?\n",
-                 interface, state.empty() ? "in an unknown state" : state.c_str());
+                 interface,
+                 state.empty() ? "in an unknown state" : state.c_str());
   }
   const long speed = std::strtol(ReadLine(dir + "speed").c_str(), nullptr, 10);
   if (speed > 0 && speed < 1000) {
@@ -89,8 +90,9 @@ int OpenLink(const char *interface) {
   // Protocol 0: the socket receives nothing.
   const int fd = socket(AF_PACKET, SOCK_RAW | SOCK_CLOEXEC, 0);
   if (fd < 0) {
-    std::fprintf(stderr, "opening a raw socket: %s (the sink needs "
-                         "CAP_NET_RAW)\n",
+    std::fprintf(stderr,
+                 "opening a raw socket: %s (the sink needs "
+                 "CAP_NET_RAW)\n",
                  std::strerror(errno));
     return -1;
   }
@@ -107,8 +109,7 @@ int OpenLink(const char *interface) {
   // Room for a whole frame or more, so a frame goes out in one sendmmsg.
   // SO_SNDBUFFORCE needs CAP_NET_ADMIN; SO_SNDBUF is capped by wmem_max.
   const int buffer = 4 << 20;
-  if (setsockopt(fd, SOL_SOCKET, SO_SNDBUFFORCE, &buffer, sizeof buffer) !=
-      0) {
+  if (setsockopt(fd, SOL_SOCKET, SO_SNDBUFFORCE, &buffer, sizeof buffer) != 0) {
     setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer, sizeof buffer);
   }
   CheckInterface(interface);
@@ -326,8 +327,9 @@ int main(int argc, char *argv[]) {
 
   const volatile std::sig_atomic_t *stop = sink::StopOnSignals();
 
-  const auto period = std::chrono::duration_cast<Clock::duration>(
-      std::chrono::seconds{1}) / flags.refresh_hz;
+  const auto period =
+      std::chrono::duration_cast<Clock::duration>(std::chrono::seconds{1}) /
+      flags.refresh_hz;
   ColorLightDisplay display(link_fd, flags.layout, period);
   {
     std::random_device random;
