@@ -10,7 +10,7 @@
 // socket.
 //
 //   matrix-display-sink --interface=end0 [--panel-width=64] [--panel-height=64]
-//                       [--panels=4] [--first-panel=left|right]
+//                       [--panels=4] [--panel-order=1,2,3,4]
 //                       [--refresh-hz=100]
 
 #include <algorithm>
@@ -257,6 +257,28 @@ bool PositiveInt(const char *s, int *out) {
   return true;
 }
 
+// "3,1,4,2", the card's ports from J1 = 1, into {2, 0, 3, 1}. Layout::Check
+// does the rest.
+bool PanelOrder(const char *s, std::vector<int> *out) {
+  out->clear();
+  while (true) {
+    char *end = nullptr;
+    errno = 0;
+    const long v = std::strtol(s, &end, 10);
+    if (end == s || errno != 0 || v < 1 || v > 0xffff) {
+      return false;
+    }
+    out->push_back(static_cast<int>(v - 1));
+    if (*end == '\0') {
+      return true;
+    }
+    if (*end != ',') {
+      return false;
+    }
+    s = end + 1;
+  }
+}
+
 bool ParseFlags(int argc, char *argv[], Flags *flags) {
   for (int i = 1; i < argc; ++i) {
     const char *arg = argv[i];
@@ -271,9 +293,8 @@ bool ParseFlags(int argc, char *argv[], Flags *flags) {
       ok = PositiveInt(value, &flags->layout.panel_height);
     } else if (Flag(arg, "--panels", &value)) {
       ok = PositiveInt(value, &flags->layout.panels);
-    } else if (Flag(arg, "--first-panel", &value)) {
-      ok = std::strcmp(value, "left") == 0 || std::strcmp(value, "right") == 0;
-      flags->layout.first_panel_right = std::strcmp(value, "right") == 0;
+    } else if (Flag(arg, "--panel-order", &value)) {
+      ok = PanelOrder(value, &flags->layout.order);
     } else if (Flag(arg, "--refresh-hz", &value)) {
       ok = PositiveInt(value, &flags->refresh_hz) && flags->refresh_hz <= 1000;
     } else {
@@ -299,7 +320,7 @@ bool ParseFlags(int argc, char *argv[], Flags *flags) {
 int Usage(const char *program) {
   std::fprintf(stderr,
                "usage: %s --interface=IF [--panel-width=64] "
-               "[--panel-height=64] [--panels=4] [--first-panel=left|right] "
+               "[--panel-height=64] [--panels=4] [--panel-order=1,2,3,4] "
                "[--refresh-hz=100]\n",
                program);
   return 2;
