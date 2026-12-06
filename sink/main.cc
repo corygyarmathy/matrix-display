@@ -1,108 +1,351 @@
 // matrix-display-sink: the only process that touches the panels. It receives
 // frames from the renderer over a unix socket that systemd passes it, and
-// shows them. PROTOCOL.md describes what it receives, and
+// sends them to a ColorLight receiver card (5A-75B) over raw Ethernet.
+// PROTOCOL.md describes what it receives, colorlight.h what it sends, and
 // https://github.com/corygyarmathy/matrix-display/issues/5 the design.
 //
-// It starts as root, for the GPIO, and the library drops privileges to
-// --led-drop-priv-user once the hardware is set up. It never creates a
+// It needs CAP_NET_RAW, for the raw socket, and nothing else: systemd should
+// run it as an unprivileged user with AmbientCapabilities=CAP_NET_RAW. It
+// drops every capability once the socket is open. It never creates a unix
 // socket.
+//
+//   matrix-display-sink --interface=eth0 [--panel-width=64] [--panel-height=64]
+//                       [--panels=4] [--first-panel=left|right]
+//                       [--refresh-hz=100]
 
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <linux/capability.h>
+#include <linux/if_packet.h>
+#include <linux/sockios.h>
+#include <net/if.h>
 #include <random>
+#include <string>
+#include <sys/ioctl.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <thread>
+#include <unistd.h>
+#include <vector>
 
 #include "activation.h"
-#include "led-matrix.h"
+#include "colorlight.h"
 #include "signals.h"
 #include "sink.h"
 
 namespace {
 
-// The panels, drawn off-screen and swapped in on vsync so frames never tear.
-class MatrixDisplay : public sink::Display {
-public:
-  explicit MatrixDisplay(rgb_matrix::RGBMatrix *matrix)
-      : matrix_(matrix), canvas_(matrix->CreateFrameCanvas()) {}
+using Clock = std::chrono::steady_clock;
+namespace colorlight = sink::colorlight;
 
-  // The canvas's size, after any pixel mapper, not --led-cols × --led-chain.
-  int width() const override { return canvas_->width(); }
-  int height() const override { return canvas_->height(); }
+// Brightness is applied in the pixel values (PROTOCOL.md), so the card always
+// runs at full.
+constexpr uint8_t kCardBrightness = 0xff;
+// FPP's defaults: let the rows leave the socket, for at most 20 ms, then wait
+// half a millisecond more before telling the card to show them.
+constexpr std::chrono::milliseconds kMaxDrain{20};
+constexpr std::chrono::microseconds kSyncGap{500};
+constexpr std::chrono::seconds kErrorLogInterval{5};
+
+std::string ReadLine(const std::string &path) {
+  std::ifstream file(path);
+  std::string line;
+  std::getline(file, line);
+  return line;
+}
+
+// Warns about an interface the card won't hear, as far as sysfs can tell.
+void CheckInterface(const char *interface) {
+  const std::string dir = std::string("/sys/class/net/") + interface + "/";
+  const std::string state = ReadLine(dir + "operstate");
+  if (state != "up") {
+    std::fprintf(stderr, "warning: %s is %s, not up: is the card connected?\n",
+                 interface, state.empty() ? "in an unknown state" : state.c_str());
+  }
+  const long speed = std::strtol(ReadLine(dir + "speed").c_str(), nullptr, 10);
+  if (speed > 0 && speed < 1000) {
+    std::fprintf(stderr,
+                 "warning: %s links at %ld Mb/s; the card needs gigabit\n",
+                 interface, speed);
+  }
+}
+
+// A raw socket that sends on `interface` and receives nothing, or -1.
+int OpenLink(const char *interface) {
+  const unsigned index = if_nametoindex(interface);
+  if (index == 0) {
+    std::fprintf(stderr, "no interface %s: %s\n", interface,
+                 std::strerror(errno));
+    return -1;
+  }
+  // Protocol 0: the socket receives nothing.
+  const int fd = socket(AF_PACKET, SOCK_RAW | SOCK_CLOEXEC, 0);
+  if (fd < 0) {
+    std::fprintf(stderr, "opening a raw socket: %s (the sink needs "
+                         "CAP_NET_RAW)\n",
+                 std::strerror(errno));
+    return -1;
+  }
+  sockaddr_ll address = {};
+  address.sll_family = AF_PACKET;
+  address.sll_protocol = 0;
+  address.sll_ifindex = static_cast<int>(index);
+  if (bind(fd, reinterpret_cast<sockaddr *>(&address), sizeof address) != 0) {
+    std::fprintf(stderr, "binding to %s: %s\n", interface,
+                 std::strerror(errno));
+    close(fd);
+    return -1;
+  }
+  // Room for a whole frame or more, so a frame goes out in one sendmmsg.
+  // SO_SNDBUFFORCE needs CAP_NET_ADMIN; SO_SNDBUF is capped by wmem_max.
+  const int buffer = 4 << 20;
+  if (setsockopt(fd, SOL_SOCKET, SO_SNDBUFFORCE, &buffer, sizeof buffer) !=
+      0) {
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer, sizeof buffer);
+  }
+  CheckInterface(interface);
+  return fd;
+}
+
+// Gives up every capability, ambient ones included, for good.
+bool DropCapabilities() {
+  prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
+  __user_cap_header_struct header = {_LINUX_CAPABILITY_VERSION_3, 0};
+  __user_cap_data_struct data[2] = {};
+  if (syscall(SYS_capset, &header, data) != 0) {
+    std::fprintf(stderr, "dropping capabilities: %s\n", std::strerror(errno));
+    return false;
+  }
+  if (geteuid() == 0) {
+    std::fprintf(stderr, "warning: running as root; run as an unprivileged "
+                         "user with CAP_NET_RAW instead\n");
+  }
+  return true;
+}
+
+// The panels, behind the card. Each Show sends a whole frame, then tells the
+// card to show it, so frames never tear; there is no vsync to wait for, so
+// Show paces itself to the refresh rate instead.
+class ColorLightDisplay : public sink::Display {
+public:
+  ColorLightDisplay(int fd, const colorlight::Layout &layout,
+                    Clock::duration period)
+      : fd_(fd), layout_(layout), period_(period), encoder_(layout),
+        messages_(encoder_.packets() + 1), iovecs_(messages_.size()),
+        next_(Clock::now()) {
+    colorlight::EncodeBrightness(kCardBrightness, brightness_);
+    colorlight::EncodeSync(kCardBrightness, sync_);
+    // The brightness first, then the rows; the encoder's packets never move.
+    iovecs_[0] = {brightness_, sizeof brightness_};
+    for (size_t i = 0; i < encoder_.packets(); ++i) {
+      iovecs_[i + 1] = {const_cast<uint8_t *>(encoder_.packet(i)),
+                        encoder_.packet_size(i)};
+    }
+    for (size_t i = 0; i < messages_.size(); ++i) {
+      messages_[i] = {};
+      messages_[i].msg_hdr.msg_iov = &iovecs_[i];
+      messages_[i].msg_hdr.msg_iovlen = 1;
+    }
+  }
+  ~ColorLightDisplay() override { close(fd_); }
+
+  int width() const override { return layout_.width(); }
+  int height() const override { return layout_.height(); }
 
   void Show(const uint8_t *rgb) override {
-    const int w = width(), h = height();
-    for (int y = 0; y < h; ++y) {
-      for (int x = 0; x < w; ++x) {
-        const uint8_t *p = rgb + 3 * (static_cast<size_t>(y) * w + x);
-        canvas_->SetPixel(x, y, p[0], p[1], p[2]);
+    encoder_.Encode(rgb);
+    std::this_thread::sleep_until(next_);
+    if (SendRows()) {
+      WaitForQueue();
+      std::this_thread::sleep_for(kSyncGap);
+      if (send(fd_, sync_, sizeof sync_, 0) < 0) {
+        LogError("sending the sync packet");
       }
     }
-    canvas_ = matrix_->SwapOnVSync(canvas_);
+    next_ = std::max(next_ + period_, Clock::now());
   }
 
 private:
-  rgb_matrix::RGBMatrix *const matrix_;
-  rgb_matrix::FrameCanvas *canvas_;
+  bool SendRows() {
+    size_t sent = 0;
+    while (sent < messages_.size()) {
+      const int n = sendmmsg(fd_, &messages_[sent],
+                             static_cast<unsigned>(messages_.size() - sent), 0);
+      if (n < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        LogError("sending a frame");
+        return false;
+      }
+      sent += static_cast<size_t>(n);
+    }
+    return true;
+  }
+
+  // Until the rows have left the socket, or kMaxDrain passes.
+  void WaitForQueue() const {
+    const auto deadline = Clock::now() + kMaxDrain;
+    int queued = 0;
+    while (ioctl(fd_, SIOCOUTQ, &queued) == 0 && queued > 0 &&
+           Clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::microseconds{100});
+    }
+  }
+
+  // A cable pulled mid-frame fails every refresh: log at most every few
+  // seconds.
+  void LogError(const char *what) {
+    const int error = errno;
+    ++errors_;
+    const auto now = Clock::now();
+    if (now < next_error_log_) {
+      return;
+    }
+    std::fprintf(stderr, "%s: %s (%zu error(s) since the last log)\n", what,
+                 std::strerror(error), errors_);
+    errors_ = 0;
+    next_error_log_ = now + kErrorLogInterval;
+  }
+
+  const int fd_;
+  const colorlight::Layout layout_;
+  const Clock::duration period_;
+  colorlight::FrameEncoder encoder_;
+  uint8_t brightness_[colorlight::kBrightnessSize];
+  uint8_t sync_[colorlight::kSyncSize];
+  std::vector<mmsghdr> messages_;
+  std::vector<iovec> iovecs_;
+  Clock::time_point next_;
+  size_t errors_ = 0;
+  Clock::time_point next_error_log_;
 };
 
+struct Flags {
+  const char *interface = nullptr;
+  colorlight::Layout layout;
+  int refresh_hz = 100;
+};
+
+// Matches --name=value, and points *value at the value.
+bool Flag(const char *arg, const char *name, const char **value) {
+  const size_t n = std::strlen(name);
+  if (std::strncmp(arg, name, n) != 0 || arg[n] != '=') {
+    return false;
+  }
+  *value = arg + n + 1;
+  return true;
+}
+
+bool PositiveInt(const char *s, int *out) {
+  char *end;
+  errno = 0;
+  const long v = std::strtol(s, &end, 10);
+  if (errno != 0 || *s == '\0' || *end != '\0' || v <= 0 || v > 1 << 16) {
+    return false;
+  }
+  *out = static_cast<int>(v);
+  return true;
+}
+
+bool ParseFlags(int argc, char *argv[], Flags *flags) {
+  for (int i = 1; i < argc; ++i) {
+    const char *arg = argv[i];
+    const char *value = nullptr;
+    bool ok = false;
+    if (Flag(arg, "--interface", &value)) {
+      flags->interface = value;
+      ok = *value != '\0';
+    } else if (Flag(arg, "--panel-width", &value)) {
+      ok = PositiveInt(value, &flags->layout.panel_width);
+    } else if (Flag(arg, "--panel-height", &value)) {
+      ok = PositiveInt(value, &flags->layout.panel_height);
+    } else if (Flag(arg, "--panels", &value)) {
+      ok = PositiveInt(value, &flags->layout.panels);
+    } else if (Flag(arg, "--first-panel", &value)) {
+      ok = std::strcmp(value, "left") == 0 || std::strcmp(value, "right") == 0;
+      flags->layout.first_panel_right = std::strcmp(value, "right") == 0;
+    } else if (Flag(arg, "--refresh-hz", &value)) {
+      ok = PositiveInt(value, &flags->refresh_hz) && flags->refresh_hz <= 1000;
+    } else {
+      std::fprintf(stderr, "unknown argument %s\n", arg);
+      return false;
+    }
+    if (!ok) {
+      std::fprintf(stderr, "bad value in %s\n", arg);
+      return false;
+    }
+  }
+  if (flags->interface == nullptr) {
+    std::fprintf(stderr, "--interface is required\n");
+    return false;
+  }
+  if (const char *why = flags->layout.Check()) {
+    std::fprintf(stderr, "%s\n", why);
+    return false;
+  }
+  return true;
+}
+
 int Usage(const char *program) {
-  std::fprintf(stderr, "usage: %s [--led-* flags]\n", program);
-  rgb_matrix::PrintMatrixFlags(stderr);
+  std::fprintf(stderr,
+               "usage: %s --interface=IF [--panel-width=64] "
+               "[--panel-height=64] [--panels=4] [--first-panel=left|right] "
+               "[--refresh-hz=100]\n",
+               program);
   return 2;
 }
 
 } // namespace
 
 int main(int argc, char *argv[]) {
-  rgb_matrix::RGBMatrix::Options options;
-  rgb_matrix::RuntimeOptions runtime;
-  if (!rgb_matrix::ParseOptionsFromFlags(&argc, &argv, &options, &runtime)) {
+  Flags flags;
+  if (!ParseFlags(argc, argv, &flags)) {
     return Usage(argv[0]);
-  }
-  if (argc > 1) {
-    std::fprintf(stderr, "unexpected argument %s\n", argv[1]);
-    return Usage(argv[0]);
-  }
-  if (runtime.daemon > 0) {
-    std::fprintf(stderr, "--led-daemon is not supported: systemd runs the "
-                         "sink in the foreground\n");
-    return 2;
-  }
-  // Brightness is applied in the pixel values (PROTOCOL.md).
-  if (options.brightness != 100) {
-    std::fprintf(stderr,
-                 "ignoring --led-brightness=%d: brightness comes "
-                 "from the renderer\n",
-                 options.brightness);
-    options.brightness = 100;
   }
 
-  // Before the matrix, which drops privileges.
   const int listen_fd = sink::ListenFd();
   if (listen_fd < 0) {
     return 1;
   }
-
-  rgb_matrix::RGBMatrix *matrix =
-      rgb_matrix::RGBMatrix::CreateFromOptions(options, runtime);
-  if (matrix == nullptr) {
+  const int link_fd = OpenLink(flags.interface);
+  if (link_fd < 0) {
     return 1;
   }
-  matrix->SetBrightness(100);
+  if (!DropCapabilities()) {
+    return 1;
+  }
 
   const volatile std::sig_atomic_t *stop = sink::StopOnSignals();
 
+  const auto period = std::chrono::duration_cast<Clock::duration>(
+      std::chrono::seconds{1}) / flags.refresh_hz;
+  ColorLightDisplay display(link_fd, flags.layout, period);
   {
-    MatrixDisplay display(matrix);
     std::random_device random;
     const uint64_t seed = uint64_t{random()} << 32 | random();
     sink::Sink sink(listen_fd, &display, seed);
-    std::fprintf(stderr, "showing frames on %dx%d pixels\n", display.width(),
-                 display.height());
+    std::fprintf(stderr,
+                 "showing frames on %dx%d pixels through %s, as a %dx%d "
+                 "cabinet, at %d Hz\n",
+                 display.width(), display.height(), flags.interface,
+                 flags.layout.card_columns(), flags.layout.card_rows(),
+                 flags.refresh_hz);
     sink.Run(stop);
   }
 
-  matrix->Clear();
-  delete matrix;
+  // Leave the panels black rather than on the last frame, whatever the card's
+  // no-signal setting.
+  const std::vector<uint8_t> black(
+      static_cast<size_t>(display.width()) * display.height() * 3, 0);
+  display.Show(black.data());
   return 0;
 }
